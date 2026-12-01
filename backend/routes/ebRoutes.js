@@ -32,6 +32,15 @@ const createRecordValidation = [
     .notEmpty().withMessage('EB Number is required.')
     .isLength({ min: 3, max: 30 }).withMessage('EB Number must be between 3 and 30 characters.'),
 
+  body('ebNumbers')
+    .optional()
+    .isArray({ min: 1 }).withMessage('At least one EB Number is required.'),
+
+  body('ebNumbers.*')
+    .optional()
+    .isString().trim()
+    .isLength({ min: 3, max: 30 }).withMessage('Each EB Number must be between 3 and 30 characters.'),
+
   body('longitude')
     .notEmpty().withMessage('Longitude is required.')
     .isFloat({ min: -180, max: 180 }).withMessage('Longitude must be between -180 and 180.'),
@@ -64,6 +73,15 @@ const updateRecordValidation = [
   body('ebNumber')
     .optional()
     .isLength({ min: 3, max: 30 }).withMessage('EB Number must be between 3 and 30 characters.'),
+
+  body('ebNumbers')
+    .optional()
+    .isArray({ min: 1 }).withMessage('At least one EB Number is required.'),
+
+  body('ebNumbers.*')
+    .optional()
+    .isString().trim()
+    .isLength({ min: 3, max: 30 }).withMessage('Each EB Number must be between 3 and 30 characters.'),
 
   body('consumerName')
     .optional()

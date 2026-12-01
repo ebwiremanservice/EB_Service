@@ -4,6 +4,7 @@ class EbRecord {
   final String? id;
   final String zone;
   final String ebNumber;
+  final List<String> ebNumbers;
   final String consumerName;
   final String mobileNumber;
   final String landmarkNotes;
@@ -19,6 +20,7 @@ class EbRecord {
     this.id,
     this.zone = 'General',
     required this.ebNumber,
+    this.ebNumbers = const [],
     this.consumerName = '',
     this.mobileNumber = '',
     this.landmarkNotes = '',
@@ -30,6 +32,12 @@ class EbRecord {
     this.createdAt,
     this.updatedAt,
   });
+
+  /// Returns all EB numbers associated with this house/address, falling back to [ebNumber].
+  List<String> get allEbNumbers {
+    if (ebNumbers.isNotEmpty) return ebNumbers;
+    return ebNumber.isNotEmpty ? [ebNumber] : const [];
+  }
 
   // ── Helper Getters for Scheduling ──────────────────────────────────────────
   bool get isScheduled => scheduledDate != null;
@@ -60,10 +68,23 @@ class EbRecord {
         ? (coords[1] as num).toDouble()
         : 0.0;
 
+    final primaryEb = (json['ebNumber'] as String? ?? '').trim();
+    final rawEbList = (json['ebNumbers'] as List<dynamic>?)
+            ?.map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList() ??
+        [];
+    final normalizedEbList = rawEbList.isNotEmpty
+        ? rawEbList
+        : (primaryEb.isNotEmpty ? [primaryEb] : <String>[]);
+
     return EbRecord(
       id: json['_id'] as String?,
       zone: json['zone'] as String? ?? 'General',
-      ebNumber: json['ebNumber'] as String? ?? '',
+      ebNumber: primaryEb.isNotEmpty
+          ? primaryEb
+          : (normalizedEbList.isNotEmpty ? normalizedEbList.first : ''),
+      ebNumbers: normalizedEbList,
       consumerName: json['consumerName'] as String? ?? '',
       mobileNumber: json['mobileNumber'] as String? ?? '',
       landmarkNotes: json['landmarkNotes'] as String? ?? '',
@@ -87,6 +108,7 @@ class EbRecord {
   Map<String, dynamic> toJson() => {
         'zone': zone,
         'ebNumber': ebNumber,
+        'ebNumbers': allEbNumbers,
         'consumerName': consumerName,
         'mobileNumber': mobileNumber,
         'landmarkNotes': landmarkNotes,
@@ -102,6 +124,7 @@ class EbRecord {
     String? id,
     String? zone,
     String? ebNumber,
+    List<String>? ebNumbers,
     String? consumerName,
     String? mobileNumber,
     String? landmarkNotes,
@@ -117,6 +140,7 @@ class EbRecord {
       id: id ?? this.id,
       zone: zone ?? this.zone,
       ebNumber: ebNumber ?? this.ebNumber,
+      ebNumbers: ebNumbers ?? this.ebNumbers,
       consumerName: consumerName ?? this.consumerName,
       mobileNumber: mobileNumber ?? this.mobileNumber,
       landmarkNotes: landmarkNotes ?? this.landmarkNotes,

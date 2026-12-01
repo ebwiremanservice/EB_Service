@@ -10,6 +10,7 @@ class ApiService {
   // ── Base URL ──────────────────────────────────────────────────────────────
   // For Android emulator use 10.0.2.2 to reach the host machine's localhost.
   // For production uses Render backend URL.
+  //  static const String apiBaseUrl ='http://localhost:5000/api';
   // static const String _baseUrl = 'http://10.0.2.2:5000/api';
   static const String _baseUrl = 'https://eb-service.onrender.com/api';
   static const Duration _timeout = Duration(seconds: 35);
@@ -24,12 +25,16 @@ class ApiService {
       };
 
   // ─────────────────────────────────────────────────────────────────────────
-  // GET /api/eb-records/check-eb?ebNumber=...  — check for duplicate in user account
+  // GET /api/eb-records/check-eb?ebNumber=...&excludeId=... — check for duplicate
   // ─────────────────────────────────────────────────────────────────────────
-  static Future<bool> checkEbExists(String ebNumber) async {
+  static Future<bool> checkEbExists(String ebNumber, {String? excludeId}) async {
     try {
+      final params = <String, String>{'ebNumber': ebNumber.trim()};
+      if (excludeId != null && excludeId.trim().isNotEmpty) {
+        params['excludeId'] = excludeId.trim();
+      }
       final uri = Uri.parse('$_baseUrl/eb-records/check-eb')
-          .replace(queryParameters: {'ebNumber': ebNumber.trim()});
+          .replace(queryParameters: params);
 
       final response = await http.get(uri, headers: _headers).timeout(_timeout);
       if (response.statusCode == 200) {

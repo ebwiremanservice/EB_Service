@@ -169,6 +169,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _searchedAllRecords = _allRecords.where((r) {
       return r.ebNumber.toLowerCase().contains(query) ||
+          r.allEbNumbers.any((eb) => eb.toLowerCase().contains(query)) ||
           r.address.toLowerCase().contains(query) ||
           r.consumerName.toLowerCase().contains(query) ||
           r.landmarkNotes.toLowerCase().contains(query) ||
@@ -178,6 +179,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _searchedScheduledRecords = _scheduledRecords.where((r) {
       return r.ebNumber.toLowerCase().contains(query) ||
+          r.allEbNumbers.any((eb) => eb.toLowerCase().contains(query)) ||
           r.address.toLowerCase().contains(query) ||
           r.consumerName.toLowerCase().contains(query) ||
           r.landmarkNotes.toLowerCase().contains(query) ||

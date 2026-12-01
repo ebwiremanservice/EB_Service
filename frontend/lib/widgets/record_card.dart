@@ -66,8 +66,9 @@ class _RecordCardState extends State<RecordCard> {
   }
 
   // ── Copy EB Number to Clipboard ────────────────────────────────────────
-  void _copyEbNumber(BuildContext context) {
-    Clipboard.setData(ClipboardData(text: record.ebNumber));
+  void _copyEbNumber(BuildContext context, [String? specificEb]) {
+    final targetEb = specificEb ?? record.ebNumber;
+    Clipboard.setData(ClipboardData(text: targetEb));
     HapticFeedback.selectionClick();
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -76,7 +77,7 @@ class _RecordCardState extends State<RecordCard> {
           children: [
             const Icon(Icons.check_circle_outline, color: Colors.white, size: 20),
             const SizedBox(width: 8),
-            Text('EB #${record.ebNumber} copied to clipboard'),
+            Text('EB #$targetEb copied to clipboard'),
           ],
         ),
         backgroundColor: const Color(0xFF1E293B),
@@ -345,6 +346,24 @@ class _RecordCardState extends State<RecordCard> {
                         letterSpacing: 0.3,
                       ),
                     ),
+                    if (record.allEbNumbers.length > 1) ...[
+                      const SizedBox(width: 5),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1565C0),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          '+${record.allEbNumbers.length - 1}',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -617,6 +636,61 @@ class _RecordCardState extends State<RecordCard> {
           ],
         ),
         const SizedBox(height: 10),
+
+        // ── Multiple EB Services at this House (if > 1) ──────────────────────
+        if (record.allEbNumbers.length > 1) ...[
+          Row(
+            children: [
+              const Icon(Icons.electric_meter_outlined, size: 15, color: Color(0xFF0D47A1)),
+              const SizedBox(width: 6),
+              Text(
+                'All EB Services (${record.allEbNumbers.length})',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: record.allEbNumbers.map((eb) {
+              return InkWell(
+                onTap: () => _copyEbNumber(context, eb),
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.pin_rounded, size: 12, color: Color(0xFF1565C0)),
+                      const SizedBox(width: 4),
+                      Text(
+                        eb,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1D4ED8),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.copy_rounded, size: 11, color: Color(0xFF64748B)),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+        ],
 
         // ── Full Street Address ──────────────────────────────────────────────
         if (record.address.isNotEmpty) ...[

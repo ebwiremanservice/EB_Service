@@ -6,23 +6,43 @@
 
 const mongoose = require('mongoose');
 const EbRecord = require('../models/EbRecord');
+const User = require('../models/User');
 const { validationResult } = require('express-validator');
 
+/**
+ * Normalizes single ebNumber / array ebNumbers into a deduplicated, trimmed array.
+ */
+function normalizeEbNumbers(ebNumber, ebNumbers) {
+  if (Array.isArray(ebNumbers) && ebNumbers.length > 0) {
+    return [...new Set(ebNumbers.map((e) => String(e).trim()).filter(Boolean))];
+  }
+  if (ebNumber && String(ebNumber).trim()) {
+    return [String(ebNumber).trim()];
+  }
+  return [];
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// GET /api/eb-records/check-eb?ebNumber=...
+// GET /api/eb-records/check-eb?ebNumber=...&excludeId=...
 // Checks if an EB number is already registered for this user
 // ─────────────────────────────────────────────────────────────────────────────
 exports.checkEbNumber = async (req, res) => {
   try {
     const ebNumber = (req.query.ebNumber || '').trim();
+    const excludeId = (req.query.excludeId || '').trim();
     if (!ebNumber) {
       return res.status(400).json({ success: false, message: 'EB number is required.' });
     }
 
-    const existing = await EbRecord.findOne({
+    const query = {
       userId: req.user._id,
-      ebNumber,
-    });
+      $or: [{ ebNumber }, { ebNumbers: ebNumber }],
+    };
+    if (excludeId && mongoose.Types.ObjectId.isValid(excludeId)) {
+      query._id = { $ne: excludeId };
+    }
+
+    const existing = await EbRecord.findOne(query);
 
     return res.status(200).json({
       success: true,
@@ -61,6 +81,7 @@ exports.createRecord = async (req, res) => {
     const {
       zone,
       ebNumber,
+      ebNumbers,
       consumerName,
       mobileNumber,
       landmarkNotes,
@@ -69,18 +90,30 @@ exports.createRecord = async (req, res) => {
       address,
       scheduledDate,
     } = req.body;
-    const cleanEb = ebNumber.trim();
+    const cleanEbList = normalizeEbNumbers(ebNumber, ebNumbers);
+    if (cleanEbList.length === 0) {
+      return res.status(422).json({
+        success: false,
+        message: 'At least one EB Number is required.',
+      });
+    }
+    const cleanEb = cleanEbList[0];
     const cleanZone = (zone && zone.trim()) ? zone.trim() : 'General';
 
-    // Check if EB number already exists for this user account
+    // Check if any EB number already exists for this user account
     const existing = await EbRecord.findOne({
       userId: req.user._id,
-      ebNumber: cleanEb,
+      $or: [
+        { ebNumber: { $in: cleanEbList } },
+        { ebNumbers: { $in: cleanEbList } },
+      ],
     });
     if (existing) {
+      const existingSet = new Set([existing.ebNumber, ...(existing.ebNumbers || [])]);
+      const collided = cleanEbList.find((n) => existingSet.has(n)) || cleanEb;
       return res.status(409).json({
         success: false,
-        message: `EB Number "${cleanEb}" is already registered in your account. Duplicates are not allowed.`,
+        message: `EB Number "${collided}" is already registered in your account. Duplicates are not allowed.`,
       });
     }
 
@@ -92,6 +125,7 @@ exports.createRecord = async (req, res) => {
       userEmail: req.user.email,
       zone: cleanZone,
       ebNumber: cleanEb,
+      ebNumbers: cleanEbList,
       consumerName: consumerName ? consumerName.trim() : '',
       mobileNumber: mobileNumber ? mobileNumber.trim() : '',
       landmarkNotes: landmarkNotes ? landmarkNotes.trim() : '',
@@ -183,6 +217,7 @@ exports.updateRecord = async (req, res) => {
     const {
       zone,
       ebNumber,
+      ebNumbers,
       consumerName,
       mobileNumber,
       landmarkNotes,
@@ -202,21 +237,33 @@ exports.updateRecord = async (req, res) => {
       record.zone = (zone && zone.trim()) ? zone.trim() : 'General';
     }
 
-    // If ebNumber is being modified, verify it does not conflict with another consumer's record in this account
-    if (ebNumber) {
-      const cleanEb = ebNumber.trim();
-      const duplicate = await EbRecord.findOne({
-        userId: req.user._id,
-        ebNumber: cleanEb,
-        _id: { $ne: id },
-      });
-      if (duplicate) {
-        return res.status(409).json({
+    // If ebNumbers or ebNumber is being modified, verify none conflict with another house in this account
+    if (ebNumbers !== undefined || ebNumber) {
+      const cleanEbList = normalizeEbNumbers(ebNumber || record.ebNumber, ebNumbers);
+      if (cleanEbList.length === 0) {
+        return res.status(422).json({
           success: false,
-          message: `EB Number "${cleanEb}" is already registered to another consumer in your account. Duplicates are not allowed.`,
+          message: 'At least one EB Number is required.',
         });
       }
-      record.ebNumber = cleanEb;
+      const duplicate = await EbRecord.findOne({
+        userId: req.user._id,
+        _id: { $ne: id },
+        $or: [
+          { ebNumber: { $in: cleanEbList } },
+          { ebNumbers: { $in: cleanEbList } },
+        ],
+      });
+      if (duplicate) {
+        const existingSet = new Set([duplicate.ebNumber, ...(duplicate.ebNumbers || [])]);
+        const collided = cleanEbList.find((n) => existingSet.has(n)) || cleanEbList[0];
+        return res.status(409).json({
+          success: false,
+          message: `EB Number "${collided}" is already registered to another consumer in your account. Duplicates are not allowed.`,
+        });
+      }
+      record.ebNumber = cleanEbList[0];
+      record.ebNumbers = cleanEbList;
     }
 
     if (consumerName !== undefined) record.consumerName = consumerName.trim();
@@ -311,6 +358,7 @@ exports.searchRecords = async (req, res) => {
       userId: req.user._id,
       $or: [
         { ebNumber: { $regex: regex } },
+        { ebNumbers: { $regex: regex } },
         { consumerName: { $regex: regex } },
         { mobileNumber: { $regex: regex } },
         { landmarkNotes: { $regex: regex } },

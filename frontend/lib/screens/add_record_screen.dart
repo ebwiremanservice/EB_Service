@@ -28,9 +28,26 @@ class AddRecordScreen extends StatefulWidget {
   State<AddRecordScreen> createState() => _AddRecordScreenState();
 }
 
+class _EbFieldEntry {
+  final TextEditingController controller;
+  final bool isLocked;
+  bool isChecking = false;
+  bool? isDuplicate;
+  String? validationMessage;
+  Timer? debounceTimer;
+
+  _EbFieldEntry({String initialText = '', this.isLocked = false})
+      : controller = TextEditingController(text: initialText);
+
+  void dispose() {
+    debounceTimer?.cancel();
+    controller.dispose();
+  }
+}
+
 class _AddRecordScreenState extends State<AddRecordScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _ebNumberController = TextEditingController();
+  final List<_EbFieldEntry> _ebEntries = [];
   final _addressController = TextEditingController();
   final _consumerNameController = TextEditingController();
   final _mobileController = TextEditingController();
@@ -50,12 +67,8 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   DateTime? _scheduledDate;
 
   bool get isEditMode => widget.recordToEdit != null;
-
-  // Uniqueness check state
-  bool _isCheckingEb = false;
-  bool? _isEbDuplicate;
-  String? _ebValidationMessage;
-  Timer? _ebDebounceTimer;
+  bool get _hasAnyEbDuplicate =>
+      _ebEntries.any((e) => !e.isLocked && e.isDuplicate == true);
 
   @override
   void initState() {
@@ -63,7 +76,17 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
     if (widget.recordToEdit != null) {
       final rec = widget.recordToEdit!;
       _selectedZone = rec.zone.isNotEmpty ? rec.zone : 'General';
-      _ebNumberController.text = rec.ebNumber;
+      final existingEbs = rec.allEbNumbers;
+      if (existingEbs.isEmpty) {
+        _ebEntries.add(_EbFieldEntry(isLocked: true));
+      } else {
+        for (int i = 0; i < existingEbs.length; i++) {
+          _ebEntries.add(_EbFieldEntry(
+            initialText: existingEbs[i],
+            isLocked: i == 0,
+          ));
+        }
+      }
       _consumerNameController.text = rec.consumerName;
       _mobileController.text = rec.mobileNumber;
       _addressController.text = rec.address;
@@ -81,6 +104,8 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
         speed: 0.0,
         speedAccuracy: 0.0,
       );
+    } else {
+      _ebEntries.add(_EbFieldEntry());
     }
     _loadZones();
   }
@@ -118,9 +143,10 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
 
   @override
   void dispose() {
-    _ebDebounceTimer?.cancel();
+    for (final entry in _ebEntries) {
+      entry.dispose();
+    }
     _customZoneController.dispose();
-    _ebNumberController.dispose();
     _addressController.dispose();
     _consumerNameController.dispose();
     _mobileController.dispose();
@@ -128,30 +154,69 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
     super.dispose();
   }
 
+  void _addEbField() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _ebEntries.add(_EbFieldEntry());
+    });
+  }
+
+  void _removeEbField(int index) {
+    if (_ebEntries.length <= 1 || _ebEntries[index].isLocked) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      final removed = _ebEntries.removeAt(index);
+      removed.dispose();
+    });
+  }
+
+  bool _hasLocalEbDuplicate(int index, String clean) {
+    for (int i = 0; i < _ebEntries.length; i++) {
+      if (i != index && _ebEntries[i].controller.text.trim() == clean) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // ── Real-time EB uniqueness check ──────────────────────────────────────────
-  void _onEbChanged(String value) {
-    _ebDebounceTimer?.cancel();
+  void _onEbChanged(int index, String value) {
+    final entry = _ebEntries[index];
+    entry.debounceTimer?.cancel();
     final clean = value.trim();
 
     if (clean.length < 5) {
       setState(() {
-        _isCheckingEb = false;
-        _isEbDuplicate = null;
-        _ebValidationMessage = null;
+        entry.isChecking = false;
+        entry.isDuplicate = null;
+        entry.validationMessage = null;
       });
       return;
     }
 
-    _ebDebounceTimer = Timer(const Duration(milliseconds: 500), () async {
-      setState(() => _isCheckingEb = true);
+    if (_hasLocalEbDuplicate(index, clean)) {
+      setState(() {
+        entry.isChecking = false;
+        entry.isDuplicate = true;
+        entry.validationMessage = '❌ Duplicate EB Number in this form!';
+      });
+      return;
+    }
 
-      final exists = await ApiService.checkEbExists(clean);
+    entry.debounceTimer = Timer(const Duration(milliseconds: 500), () async {
+      if (!mounted) return;
+      setState(() => entry.isChecking = true);
 
-      if (mounted) {
+      final exists = await ApiService.checkEbExists(
+        clean,
+        excludeId: widget.recordToEdit?.id,
+      );
+
+      if (mounted && _ebEntries.contains(entry)) {
         setState(() {
-          _isCheckingEb = false;
-          _isEbDuplicate = exists;
-          _ebValidationMessage = exists
+          entry.isChecking = false;
+          entry.isDuplicate = exists;
+          entry.validationMessage = exists
               ? '❌ This EB Number is already registered! Duplicate not allowed.'
               : '✓ EB Number is available';
         });
@@ -236,12 +301,36 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
     if (_saving) return; // Prevent double submit
     if (!_formKey.currentState!.validate()) return;
 
-    if (!isEditMode && _isEbDuplicate == true) {
+    if (_ebEntries.any((e) => !e.isLocked && e.isDuplicate == true)) {
       HapticFeedback.heavyImpact();
       _showSnack(
-        'Duplicate EB Number! Please enter a unique EB number.',
+        'Duplicate EB Number! Please enter unique EB numbers.',
         isError: true,
       );
+      return;
+    }
+
+    final ebList = <String>[];
+    final seenEbs = <String>{};
+    for (final entry in _ebEntries) {
+      final clean = entry.controller.text.trim();
+      if (clean.isNotEmpty) {
+        if (seenEbs.contains(clean)) {
+          HapticFeedback.heavyImpact();
+          _showSnack(
+            'Duplicate EB Number "$clean" in this house! Please remove duplicates.',
+            isError: true,
+          );
+          return;
+        }
+        seenEbs.add(clean);
+        ebList.add(clean);
+      }
+    }
+
+    if (ebList.isEmpty) {
+      HapticFeedback.heavyImpact();
+      _showSnack('Please enter at least one EB Number.', isError: true);
       return;
     }
 
@@ -267,7 +356,8 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
       final record = EbRecord(
         id: widget.recordToEdit?.id,
         zone: effectiveZone,
-        ebNumber: _ebNumberController.text.trim(),
+        ebNumber: ebList.first,
+        ebNumbers: ebList,
         consumerName: _consumerNameController.text.trim(),
         mobileNumber: _mobileController.text.trim(),
         landmarkNotes: _notesController.text.trim(),
@@ -322,7 +412,11 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
 
   void _resetForm() {
     _formKey.currentState?.reset();
-    _ebNumberController.clear();
+    for (final entry in _ebEntries) {
+      entry.dispose();
+    }
+    _ebEntries.clear();
+    _ebEntries.add(_EbFieldEntry());
     _addressController.clear();
     _consumerNameController.clear();
     _mobileController.clear();
@@ -331,9 +425,6 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
     setState(() {
       _position = null;
       _fetchingLocation = false;
-      _isCheckingEb = false;
-      _isEbDuplicate = null;
-      _ebValidationMessage = null;
       _scheduledDate = null;
       if (_zones.isNotEmpty) {
         _isAddingCustomZone = false;
@@ -652,13 +743,15 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
 
                         const SizedBox(height: 18),
 
-                        // ── 1. EB Number Field (xx-xxx-xxx-xxx + Unique Check) ─
+                        // ── 1. EB Number Fields (xx-xxx-xxx-xxx + Multi-EB + Unique Check) ─
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              'EB Consumer Number *',
-                              style: TextStyle(
+                            Text(
+                              _ebEntries.length > 1
+                                  ? 'EB Consumer Numbers (${_ebEntries.length}) *'
+                                  : 'EB Consumer Number *',
+                              style: const TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.bold,
                                 color: Color(0xFF1E293B),
@@ -687,7 +780,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
                                     ),
                                     SizedBox(width: 4),
                                     Text(
-                                      'Unique (Locked)',
+                                      'Primary Locked',
                                       style: TextStyle(
                                         fontSize: 10.5,
                                         fontWeight: FontWeight.bold,
@@ -700,112 +793,193 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
                           ],
                         ),
                         const SizedBox(height: 8),
-                        TextFormField(
-                          controller: _ebNumberController,
-                          readOnly: isEditMode,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: isEditMode
-                              ? null
-                              : [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                  EbNumberInputFormatter(),
-                                ],
-                          onChanged: isEditMode ? null : _onEbChanged,
-                          decoration: InputDecoration(
-                            hintText: 'xx-xxx-xxx-xxx (e.g. 07-123-004-567)',
-                            hintStyle: TextStyle(
-                              fontSize: 13.5,
-                              color: Colors.grey.shade400,
-                            ),
-                            helperText: isEditMode
-                                ? 'EB number is unique and cannot be modified.'
-                                : null,
-                            helperStyle: const TextStyle(
-                              fontSize: 11.5,
-                              color: Color(0xFF64748B),
-                            ),
-                            prefixIcon: Icon(
-                              isEditMode ? Icons.lock_rounded : Icons.pin_rounded,
-                              color: isEditMode
-                                  ? const Color(0xFF64748B)
-                                  : const Color(0xFF1565C0),
-                            ),
-                            suffixIcon: isEditMode
-                                ? null
-                                : (_isCheckingEb
-                                    ? const Padding(
-                                        padding: EdgeInsets.all(12),
-                                        child: SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Color(0xFF1565C0),
+                        ...List.generate(_ebEntries.length, (index) {
+                          final entry = _ebEntries[index];
+                          final isLast = index == _ebEntries.length - 1;
+                          return Padding(
+                            padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: TextFormField(
+                                        controller: entry.controller,
+                                        readOnly: entry.isLocked,
+                                        keyboardType: TextInputType.number,
+                                        inputFormatters: entry.isLocked
+                                            ? null
+                                            : [
+                                                FilteringTextInputFormatter.digitsOnly,
+                                                EbNumberInputFormatter(),
+                                              ],
+                                        onChanged: entry.isLocked
+                                            ? null
+                                            : (val) => _onEbChanged(index, val),
+                                        decoration: InputDecoration(
+                                          hintText: index == 0
+                                              ? 'xx-xxx-xxx-xxx (e.g. 07-123-004-567)'
+                                              : 'Additional EB #${index + 1} (xx-xxx-xxx-xxx)',
+                                          hintStyle: TextStyle(
+                                            fontSize: 13.5,
+                                            color: Colors.grey.shade400,
+                                          ),
+                                          helperText: entry.isLocked
+                                              ? 'Primary EB number is locked. Tap + to add more EB numbers.'
+                                              : null,
+                                          helperStyle: const TextStyle(
+                                            fontSize: 11.5,
+                                            color: Color(0xFF64748B),
+                                          ),
+                                          prefixIcon: Icon(
+                                            entry.isLocked
+                                                ? Icons.lock_rounded
+                                                : Icons.pin_rounded,
+                                            color: entry.isLocked
+                                                ? const Color(0xFF64748B)
+                                                : const Color(0xFF1565C0),
+                                          ),
+                                          suffixIcon: entry.isLocked
+                                              ? null
+                                              : (entry.isChecking
+                                                  ? const Padding(
+                                                      padding: EdgeInsets.all(12),
+                                                      child: SizedBox(
+                                                        width: 16,
+                                                        height: 16,
+                                                        child: CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                          color: Color(0xFF1565C0),
+                                                        ),
+                                                      ),
+                                                    )
+                                                  : (entry.isDuplicate != null
+                                                      ? Icon(
+                                                          entry.isDuplicate!
+                                                              ? Icons.cancel_rounded
+                                                              : Icons.check_circle_rounded,
+                                                          color: entry.isDuplicate!
+                                                              ? Colors.red
+                                                              : Colors.green,
+                                                        )
+                                                      : null)),
+                                          filled: true,
+                                          fillColor: entry.isLocked
+                                              ? const Color(0xFFF1F5F9)
+                                              : const Color(0xFFF8FAFC),
+                                          border: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(14),
+                                            borderSide: const BorderSide(
+                                              color: Color(0xFFCBD5E1),
+                                            ),
+                                          ),
+                                          focusedBorder: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(14),
+                                            borderSide: BorderSide(
+                                              color: entry.isDuplicate == true
+                                                  ? Colors.red
+                                                  : const Color(0xFF1565C0),
+                                              width: 1.8,
+                                            ),
                                           ),
                                         ),
-                                      )
-                                    : (_isEbDuplicate != null
-                                        ? Icon(
-                                            _isEbDuplicate!
-                                                ? Icons.cancel_rounded
-                                                : Icons.check_circle_rounded,
-                                            color: _isEbDuplicate!
-                                                ? Colors.red
-                                                : Colors.green,
-                                          )
-                                        : null)),
-                            filled: true,
-                            fillColor: isEditMode
-                                ? const Color(0xFFF1F5F9)
-                                : const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: const BorderSide(
-                                color: Color(0xFFCBD5E1),
-                              ),
+                                        validator: (value) {
+                                          if (entry.isLocked) return null;
+                                          if (value == null || value.trim().isEmpty) {
+                                            return 'EB Number is required.';
+                                          }
+                                          if (value.trim().length < 5) {
+                                            return 'Please enter a valid EB Number.';
+                                          }
+                                          if (entry.isDuplicate == true) {
+                                            return 'EB Number already registered! Duplicate not allowed.';
+                                          }
+                                          return null;
+                                        },
+                                      ),
+                                    ),
+                                    if (!entry.isLocked && _ebEntries.length > 1) ...[
+                                      const SizedBox(width: 8),
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 4),
+                                        child: Tooltip(
+                                          message: 'Remove EB Number',
+                                          child: InkWell(
+                                            onTap: () => _removeEbField(index),
+                                            borderRadius: BorderRadius.circular(12),
+                                            child: Container(
+                                              width: 44,
+                                              height: 48,
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFFEF2F2),
+                                                borderRadius: BorderRadius.circular(12),
+                                                border: Border.all(
+                                                  color: const Color(0xFFFECACA),
+                                                ),
+                                              ),
+                                              child: const Icon(
+                                                Icons.remove_rounded,
+                                                color: Color(0xFFDC2626),
+                                                size: 22,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    if (isLast) ...[
+                                      const SizedBox(width: 8),
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 4),
+                                        child: Tooltip(
+                                          message: 'Add another EB Number at this address',
+                                          child: InkWell(
+                                            onTap: _addEbField,
+                                            borderRadius: BorderRadius.circular(12),
+                                            child: Container(
+                                              width: 44,
+                                              height: 48,
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFEFF6FF),
+                                                borderRadius: BorderRadius.circular(12),
+                                                border: Border.all(
+                                                  color: const Color(0xFF93C5FD),
+                                                ),
+                                              ),
+                                              child: const Icon(
+                                                Icons.add_rounded,
+                                                color: Color(0xFF1565C0),
+                                                size: 24,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                if (!entry.isLocked && entry.validationMessage != null) ...[
+                                  const SizedBox(height: 6),
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 4),
+                                    child: Text(
+                                      entry.validationMessage!,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: entry.isDuplicate == true
+                                            ? Colors.red.shade700
+                                            : Colors.green.shade700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: BorderSide(
-                                color: _isEbDuplicate == true
-                                    ? Colors.red
-                                    : const Color(0xFF1565C0),
-                                width: 1.8,
-                              ),
-                            ),
-                          ),
-                          validator: (value) {
-                            if (isEditMode) return null;
-                            if (value == null || value.trim().isEmpty) {
-                              return 'EB Number is required.';
-                            }
-                            if (value.trim().length < 5) {
-                              return 'Please enter a valid EB Number.';
-                            }
-                            if (_isEbDuplicate == true) {
-                              return 'EB Number already registered! Duplicate not allowed.';
-                            }
-                            return null;
-                          },
-                        ),
-
-                        // Real-time uniqueness feedback label
-                        if (!isEditMode && _ebValidationMessage != null) ...[
-                          const SizedBox(height: 6),
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4),
-                            child: Text(
-                              _ebValidationMessage!,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: _isEbDuplicate == true
-                                    ? Colors.red.shade700
-                                    : Colors.green.shade700,
-                              ),
-                            ),
-                          ),
-                        ],
+                          );
+                        }),
 
                         const SizedBox(height: 20),
 
@@ -1194,14 +1368,14 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
 
                   // ── Submit Button ──────────────────────────────────────────
                   InkWell(
-                    onTap: _saving || (!isEditMode && _isEbDuplicate == true)
+                    onTap: _saving || _hasAnyEbDuplicate
                         ? null
                         : _saveRecord,
                     borderRadius: BorderRadius.circular(18),
                     child: Container(
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       decoration: BoxDecoration(
-                        gradient: (_saving || (!isEditMode && _isEbDuplicate == true))
+                        gradient: (_saving || _hasAnyEbDuplicate)
                             ? LinearGradient(
                                 colors: [
                                   Colors.grey.shade400,

@@ -32,11 +32,18 @@ const ebRecordSchema = new mongoose.Schema(
       index: true,
     },
 
-    // EB Consumer / Service Number — unique per user account
+    // EB Consumer / Service Number — primary EB number (unique per user account)
     ebNumber: {
       type: String,
       required: [true, 'EB Number is required'],
       trim: true,
+      index: true,
+    },
+
+    // Multiple EB Consumer / Service Numbers at the same house/address
+    ebNumbers: {
+      type: [String],
+      default: [],
       index: true,
     },
 
@@ -113,6 +120,9 @@ ebRecordSchema.index({ location: '2dsphere' });
 
 // Ensure EB Number is unique per user account (sparse in case of legacy records without userId)
 ebRecordSchema.index({ userId: 1, ebNumber: 1 }, { unique: true, sparse: true });
+
+// Index for fast lookup across multiple EB numbers per house
+ebRecordSchema.index({ userId: 1, ebNumbers: 1 });
 
 // Index for fast zone-wise grouping and filtering per user
 ebRecordSchema.index({ userId: 1, zone: 1 });
