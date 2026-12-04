@@ -414,13 +414,18 @@ exports.searchRecords = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Search query is required.' });
     }
 
-    const regex = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, 'i');
+    const digitsOnly = query.replace(/[-\s]/g, '');
+    const flexibleDigitsRegex = digitsOnly.length >= 3 && /^\d+$/.test(digitsOnly)
+      ? new RegExp(digitsOnly.split('').join('-?'), 'i')
+      : regex;
 
     const records = await EbRecord.find({
       userId: req.user._id,
       $or: [
-        { ebNumber: { $regex: regex } },
-        { ebNumbers: { $regex: regex } },
+        { ebNumber: { $regex: flexibleDigitsRegex } },
+        { ebNumbers: { $regex: flexibleDigitsRegex } },
         { consumerName: { $regex: regex } },
         { mobileNumber: { $regex: regex } },
         { landmarkNotes: { $regex: regex } },

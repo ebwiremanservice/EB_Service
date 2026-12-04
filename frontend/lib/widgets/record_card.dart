@@ -18,6 +18,7 @@ class RecordCard extends StatefulWidget {
   final VoidCallback? onRecordUpdated;
   final int index;
   final bool initiallyExpanded;
+  final String searchQuery;
 
   const RecordCard({
     super.key,
@@ -27,6 +28,7 @@ class RecordCard extends StatefulWidget {
     this.onRecordUpdated,
     this.index = 0,
     this.initiallyExpanded = false,
+    this.searchQuery = '',
   });
 
   @override
@@ -43,6 +45,20 @@ class _RecordCardState extends State<RecordCard> {
   }
 
   EbRecord get record => widget.record;
+
+  String get _displayEbNumber {
+    final q = widget.searchQuery.trim().toLowerCase();
+    if (q.isEmpty || record.allEbNumbers.length <= 1) return record.ebNumber;
+    final normQ = q.replaceAll(RegExp(r'[-\s]'), '');
+    for (final eb in record.allEbNumbers) {
+      final lower = eb.toLowerCase();
+      final normEb = lower.replaceAll(RegExp(r'[-\s]'), '');
+      if (lower.contains(q) || (normQ.isNotEmpty && normEb.contains(normQ))) {
+        return eb;
+      }
+    }
+    return record.ebNumber;
+  }
 
   // ── Launch Google Maps navigation ──────────────────────────────────────
   Future<void> _navigate(BuildContext context) async {
@@ -317,7 +333,7 @@ class _RecordCardState extends State<RecordCard> {
           children: [
             // 1. EB Number Pill
             InkWell(
-              onTap: () => _copyEbNumber(context),
+              onTap: () => _copyEbNumber(context, _displayEbNumber),
               borderRadius: BorderRadius.circular(8),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -338,7 +354,7 @@ class _RecordCardState extends State<RecordCard> {
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      record.ebNumber,
+                      _displayEbNumber,
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 13,

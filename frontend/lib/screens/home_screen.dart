@@ -167,25 +167,30 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    _searchedAllRecords = _allRecords.where((r) {
-      return r.ebNumber.toLowerCase().contains(query) ||
-          r.allEbNumbers.any((eb) => eb.toLowerCase().contains(query)) ||
-          r.address.toLowerCase().contains(query) ||
-          r.consumerName.toLowerCase().contains(query) ||
-          r.landmarkNotes.toLowerCase().contains(query) ||
-          r.mobileNumber.toLowerCase().contains(query) ||
-          r.zone.toLowerCase().contains(query);
-    }).toList();
+    final normalizedQuery = query.replaceAll(RegExp(r'[-\s]'), '');
 
-    _searchedScheduledRecords = _scheduledRecords.where((r) {
-      return r.ebNumber.toLowerCase().contains(query) ||
-          r.allEbNumbers.any((eb) => eb.toLowerCase().contains(query)) ||
-          r.address.toLowerCase().contains(query) ||
-          r.consumerName.toLowerCase().contains(query) ||
-          r.landmarkNotes.toLowerCase().contains(query) ||
-          r.mobileNumber.toLowerCase().contains(query) ||
-          r.zone.toLowerCase().contains(query);
-    }).toList();
+    _searchedAllRecords =
+        _allRecords.where((r) => _matchesRecord(r, query, normalizedQuery)).toList();
+
+    _searchedScheduledRecords =
+        _scheduledRecords.where((r) => _matchesRecord(r, query, normalizedQuery)).toList();
+  }
+
+  bool _matchesRecord(EbRecord r, String query, String normalizedQuery) {
+    final ebMatch = r.allEbNumbers.any((eb) {
+      final lower = eb.toLowerCase();
+      final normalized = lower.replaceAll(RegExp(r'[-\s]'), '');
+      return lower.contains(query) ||
+          (normalizedQuery.isNotEmpty && normalized.contains(normalizedQuery));
+    });
+
+    return ebMatch ||
+        r.ebNumber.toLowerCase().contains(query) ||
+        r.address.toLowerCase().contains(query) ||
+        r.consumerName.toLowerCase().contains(query) ||
+        r.landmarkNotes.toLowerCase().contains(query) ||
+        r.mobileNumber.toLowerCase().contains(query) ||
+        r.zone.toLowerCase().contains(query);
   }
 
   // ── Unique Zones list from loaded records ─────────────────────────────────
@@ -1015,6 +1020,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           (entry) => RecordCard(
                             record: entry.value,
                             index: entry.key,
+                            searchQuery: _searchController.text,
                             onDeleted: _loadAllData,
                             onScheduleUpdated: _loadAllData,
                             onRecordUpdated: _loadAllData,
@@ -1179,6 +1185,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ...items.map(
                           (rec) => RecordCard(
                             record: rec,
+                            searchQuery: _searchController.text,
                             onDeleted: _loadAllData,
                             onScheduleUpdated: _loadAllData,
                             onRecordUpdated: _loadAllData,
