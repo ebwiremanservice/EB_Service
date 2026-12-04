@@ -5,14 +5,22 @@ import '../services/auth_service.dart';
 
 class PaymentDialog extends StatefulWidget {
   final VoidCallback? onSuccess;
+  final String? customMessage;
 
-  const PaymentDialog({super.key, this.onSuccess});
+  const PaymentDialog({super.key, this.onSuccess, this.customMessage});
 
-  static Future<void> show(BuildContext context, {VoidCallback? onSuccess}) {
+  static Future<void> show(
+    BuildContext context, {
+    VoidCallback? onSuccess,
+    String? customMessage,
+  }) {
     return showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => PaymentDialog(onSuccess: onSuccess),
+      builder: (_) => PaymentDialog(
+        onSuccess: onSuccess,
+        customMessage: customMessage,
+      ),
     );
   }
 
@@ -299,9 +307,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
             ),
             const SizedBox(height: 4),
-            const Text(
-              'You have reached the free 10-house registration limit. Upgrade to unlock unlimited access.',
-              style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B), height: 1.4),
+            Text(
+              widget.customMessage ??
+                  'Free tier includes up to 10 houses & 3 zones. Upgrade to Wireman Pro for unlimited access.',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B), height: 1.4),
             ),
             const SizedBox(height: 16),
 
@@ -421,7 +430,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
             const SizedBox(height: 18),
 
             // Feature Checklist
-            _buildFeatureRow(Icons.all_inclusive_rounded, 'Unlimited EB House registrations'),
+            _buildFeatureRow(Icons.all_inclusive_rounded, 'Unlimited EB House registrations (Free: 10)'),
+            _buildFeatureRow(Icons.layers_rounded, 'Unlimited Zones & Sectors (Free: 3)'),
             _buildFeatureRow(Icons.navigation_rounded, 'Turn-by-turn Google Maps navigation'),
             _buildFeatureRow(Icons.cloud_sync_rounded, 'Multi-device sync across all wiremen'),
             _buildFeatureRow(Icons.security_rounded, 'Lifetime cloud backup with zone directory'),

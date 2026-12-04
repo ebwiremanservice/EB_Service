@@ -42,6 +42,15 @@ class AuthService {
   static int get housesCount => _cachedCount;
   static bool get isLifetime =>
       _cachedPlan == 'lifetime' || _cachedEmail == 'mathavan479@gmail.com';
+  static bool get isProActive {
+    if (isLifetime) return true;
+    if (_cachedPlan == 'pro_yearly') {
+      if (_cachedEnd == null || _cachedEnd!.isEmpty) return true;
+      final end = DateTime.tryParse(_cachedEnd!);
+      return end != null && end.isAfter(DateTime.now());
+    }
+    return false;
+  }
 
   // ─────────────────────────────────────────────────────────────────────────
   // Send OTP code to email

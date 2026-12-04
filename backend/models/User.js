@@ -64,14 +64,20 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-// Method to verify if user can add more houses under free tier or active sub
-userSchema.methods.canAddHouse = function () {
+// Helper to verify if user has an active Pro or Lifetime subscription
+userSchema.methods.isProActive = function () {
   if (this.subscription && (this.subscription.plan === 'lifetime' || this.subscription.status === 'active')) {
     if (this.subscription.plan === 'lifetime') return true;
     if (this.subscription.endDate && new Date(this.subscription.endDate) > new Date()) {
       return true;
     }
   }
+  return false;
+};
+
+// Method to verify if user can add more houses under free tier or active sub
+userSchema.methods.canAddHouse = function () {
+  if (this.isProActive()) return true;
   return this.registeredHousesCount < 10;
 };
 

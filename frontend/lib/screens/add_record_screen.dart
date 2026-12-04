@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 
 import '../models/eb_record.dart';
 import '../services/api_service.dart';
+import '../services/auth_service.dart';
 import '../services/location_service.dart';
 import '../widgets/curved_header.dart';
 import '../widgets/eb_number_formatter.dart';
@@ -388,7 +389,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
       }
     } on ApiException catch (e) {
       if (e.isQuotaExceeded) {
-        _showQuotaLimitDialog();
+        _showQuotaLimitDialog(e.message);
       } else {
         _showSnack(e.message, isError: true);
       }
@@ -401,11 +402,12 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
     }
   }
 
-  void _showQuotaLimitDialog() {
+  void _showQuotaLimitDialog([String? message]) {
     PaymentDialog.show(
       context,
+      customMessage: message,
       onSuccess: () {
-        _showSnack('🎉 Wireman Pro is now active! You can now register unlimited houses.', isError: false);
+        _showSnack('🎉 Wireman Pro is now active! Unlimited houses & zones unlocked.', isError: false);
       },
     );
   }
@@ -606,6 +608,14 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
                             if (_zones.isNotEmpty)
                               InkWell(
                                 onTap: () {
+                                  if (!_isAddingCustomZone &&
+                                      !AuthService.isProActive &&
+                                      _zones.length >= 3) {
+                                    _showQuotaLimitDialog(
+                                      'Free tier allows up to 3 zones. Upgrade to Wireman Pro (₹699/yr) for unlimited zones and unlimited houses.',
+                                    );
+                                    return;
+                                  }
                                   setState(() {
                                     _isAddingCustomZone = !_isAddingCustomZone;
                                     if (_isAddingCustomZone) {
@@ -694,6 +704,12 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
                             ],
                             onChanged: (val) {
                               if (val == '__ADD_NEW__') {
+                                if (!AuthService.isProActive && _zones.length >= 3) {
+                                  _showQuotaLimitDialog(
+                                    'Free tier allows up to 3 zones. Upgrade to Wireman Pro (₹699/yr) for unlimited zones and unlimited houses.',
+                                  );
+                                  return;
+                                }
                                 setState(() {
                                   _isAddingCustomZone = true;
                                   _customZoneController.clear();

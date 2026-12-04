@@ -67,14 +67,24 @@ exports.createRecord = async (req, res) => {
   }
 
   try {
-    // ── Free Tier 10-House Quota Check ───────────────────────────────────────
-    if (!req.user.canAddHouse()) {
+    const isPro = typeof req.user.isProActive === 'function'
+      ? req.user.isProActive()
+      : req.user.canAddHouse();
+
+    // ── Free Tier 10-House Quota Check (verified against live DB count) ────
+    const currentHouseCount = await EbRecord.countDocuments({ userId: req.user._id });
+    if (!isPro && currentHouseCount >= 10) {
+      if (req.user.registeredHousesCount !== currentHouseCount) {
+        req.user.registeredHousesCount = currentHouseCount;
+        await req.user.save();
+      }
       return res.status(402).json({
         success: false,
         paymentRequired: true,
         limitReached: true,
-        count: req.user.registeredHousesCount,
-        message: 'Free tier limit of 10 houses reached. Upgrade to yearly unlimited plan (₹699/yr) to add more houses.',
+        limitType: 'houses',
+        count: currentHouseCount,
+        message: 'Free tier limit of 10 houses reached. Upgrade to Wireman Pro (₹699/yr) for unlimited houses and unlimited zones.',
       });
     }
 
@@ -99,6 +109,27 @@ exports.createRecord = async (req, res) => {
     }
     const cleanEb = cleanEbList[0];
     const cleanZone = (zone && zone.trim()) ? zone.trim() : 'General';
+
+    // ── Free Tier 3-Zone Quota Check ─────────────────────────────────────────
+    if (!isPro) {
+      const rawZones = await EbRecord.distinct('zone', { userId: req.user._id });
+      const activeZones = rawZones
+        .filter((z) => z && typeof z === 'string' && z.trim().length > 0)
+        .map((z) => z.trim());
+      const zoneExists = activeZones.some(
+        (z) => z.toLowerCase() === cleanZone.toLowerCase()
+      );
+      if (!zoneExists && activeZones.length >= 3) {
+        return res.status(402).json({
+          success: false,
+          paymentRequired: true,
+          limitReached: true,
+          limitType: 'zones',
+          zoneCount: activeZones.length,
+          message: 'Free tier limit of 3 zones reached. Upgrade to Wireman Pro (₹699/yr) for unlimited zones and unlimited houses.',
+        });
+      }
+    }
 
     // Check if any EB number already exists for this user account
     const existing = await EbRecord.findOne({
@@ -234,7 +265,38 @@ exports.updateRecord = async (req, res) => {
     }
 
     if (zone !== undefined) {
-      record.zone = (zone && zone.trim()) ? zone.trim() : 'General';
+      const nextZone = (zone && zone.trim()) ? zone.trim() : 'General';
+      const isPro = typeof req.user.isProActive === 'function'
+        ? req.user.isProActive()
+        : false;
+
+      if (!isPro && nextZone.toLowerCase() !== (record.zone || '').trim().toLowerCase()) {
+        const rawZones = await EbRecord.distinct('zone', { userId: req.user._id });
+        const activeZones = rawZones
+          .filter((z) => z && typeof z === 'string' && z.trim().length > 0)
+          .map((z) => z.trim());
+        const zoneExists = activeZones.some(
+          (z) => z.toLowerCase() === nextZone.toLowerCase()
+        );
+        if (!zoneExists && activeZones.length >= 3) {
+          const otherHousesInOldZone = await EbRecord.countDocuments({
+            userId: req.user._id,
+            zone: record.zone,
+            _id: { $ne: record._id },
+          });
+          if (otherHousesInOldZone > 0) {
+            return res.status(402).json({
+              success: false,
+              paymentRequired: true,
+              limitReached: true,
+              limitType: 'zones',
+              zoneCount: activeZones.length,
+              message: 'Free tier limit of 3 zones reached. Upgrade to Wireman Pro (₹699/yr) for unlimited zones and unlimited houses.',
+            });
+          }
+        }
+      }
+      record.zone = nextZone;
     }
 
     // If ebNumbers or ebNumber is being modified, verify none conflict with another house in this account
