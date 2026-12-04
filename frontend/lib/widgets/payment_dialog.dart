@@ -1,5 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
 import '../services/auth_service.dart';
 
 class PaymentDialog extends StatefulWidget {
@@ -20,8 +21,67 @@ class PaymentDialog extends StatefulWidget {
 }
 
 class _PaymentDialogState extends State<PaymentDialog> {
+  static const String _proProductId = 'wireman_pro_yearly_699';
+
+  final InAppPurchase _iap = InAppPurchase.instance;
+  StreamSubscription<List<PurchaseDetails>>? _purchaseSubscription;
+
+  ProductDetails? _productDetails;
+  bool _storeAvailable = false;
+  bool _loadingProduct = true;
   bool _isProcessing = false;
   String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _purchaseSubscription = _iap.purchaseStream.listen(
+      _onPurchaseUpdated,
+      onDone: () => _purchaseSubscription?.cancel(),
+      onError: (Object error) {
+        if (mounted) {
+          setState(() {
+            _isProcessing = false;
+            _errorMessage = 'Billing stream error: ${error.toString()}';
+          });
+        }
+      },
+    );
+    _loadStoreProduct();
+  }
+
+  @override
+  void dispose() {
+    _purchaseSubscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadStoreProduct() async {
+    try {
+      final available = await _iap.isAvailable();
+      ProductDetails? found;
+      if (available) {
+        final response = await _iap.queryProductDetails({_proProductId});
+        if (response.productDetails.isNotEmpty) {
+          found = response.productDetails.first;
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _storeAvailable = available;
+          _productDetails = found;
+          _loadingProduct = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _storeAvailable = false;
+          _loadingProduct = false;
+        });
+      }
+    }
+  }
 
   Future<void> _handlePayment() async {
     setState(() {
@@ -30,32 +90,46 @@ class _PaymentDialogState extends State<PaymentDialog> {
     });
 
     try {
-      // 1. Try launching native UPI Intent (Google Pay / PhonePe / Paytm / BHIM)
-      final upiUri = Uri.parse(
-        'upi://pay?pa=ebwiremanservice@okaxis&pn=EB%20Tracker&am=699&cu=INR&tn=EB%20Tracker%20Pro%20Yearly',
-      );
-
-      bool launched = false;
-      try {
-        if (await canLaunchUrl(upiUri)) {
-          launched = await launchUrl(upiUri, mode: LaunchMode.externalApplication);
-        }
-      } catch (_) {
-        launched = false;
+      if (!_storeAvailable) {
+        final available = await _iap.isAvailable();
+        _storeAvailable = available;
       }
 
-      // 2. Activate Pro Annual Subscription on backend
-      final paymentId = 'pay_${DateTime.now().millisecondsSinceEpoch}';
-      await AuthService.verifyPurchase(
-        paymentId: paymentId,
-        productId: 'wireman_pro_yearly_699',
-        amount: 699,
-      );
+      if (!_storeAvailable) {
+        if (mounted) {
+          setState(() {
+            _isProcessing = false;
+            _errorMessage = 'Google Play Billing is not available on this device.';
+          });
+        }
+        return;
+      }
 
-      if (mounted) {
-        Navigator.pop(context);
-        _showSuccessDialog();
-        widget.onSuccess?.call();
+      if (_productDetails == null) {
+        final response = await _iap.queryProductDetails({_proProductId});
+        if (response.productDetails.isNotEmpty) {
+          _productDetails = response.productDetails.first;
+        }
+      }
+
+      if (_productDetails == null) {
+        if (mounted) {
+          setState(() {
+            _isProcessing = false;
+            _errorMessage =
+                'Plan "$_proProductId" is not yet configured in Google Play Console.';
+          });
+        }
+        return;
+      }
+
+      final purchaseParam = PurchaseParam(productDetails: _productDetails!);
+      final started = await _iap.buyNonConsumable(purchaseParam: purchaseParam);
+      if (!started && mounted) {
+        setState(() {
+          _isProcessing = false;
+          _errorMessage = 'Could not launch Google Play checkout. Please try again.';
+        });
       }
     } catch (e) {
       if (mounted) {
@@ -63,6 +137,84 @@ class _PaymentDialogState extends State<PaymentDialog> {
           _isProcessing = false;
           _errorMessage = e.toString();
         });
+      }
+    }
+  }
+
+  Future<void> _restorePurchases() async {
+    setState(() {
+      _isProcessing = true;
+      _errorMessage = null;
+    });
+    try {
+      await _iap.restorePurchases();
+      // Wait briefly; if no restored event arrives, stop spinner.
+      Future.delayed(const Duration(seconds: 3), () {
+        if (mounted && _isProcessing) {
+          setState(() => _isProcessing = false);
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+          _errorMessage = 'Could not restore purchases: ${e.toString()}';
+        });
+      }
+    }
+  }
+
+  Future<void> _onPurchaseUpdated(List<PurchaseDetails> purchaseDetailsList) async {
+    for (final details in purchaseDetailsList) {
+      if (details.status == PurchaseStatus.pending) {
+        if (mounted) {
+          setState(() {
+            _isProcessing = true;
+            _errorMessage = null;
+          });
+        }
+      } else if (details.status == PurchaseStatus.canceled) {
+        if (mounted) {
+          setState(() {
+            _isProcessing = false;
+            _errorMessage = 'Payment was cancelled.';
+          });
+        }
+      } else if (details.status == PurchaseStatus.error) {
+        if (mounted) {
+          setState(() {
+            _isProcessing = false;
+            _errorMessage =
+                details.error?.message ?? 'Google Play payment failed. Please try again.';
+          });
+        }
+      } else if (details.status == PurchaseStatus.purchased ||
+          details.status == PurchaseStatus.restored) {
+        try {
+          await AuthService.verifyPurchase(
+            paymentId: details.purchaseID,
+            purchaseToken: details.verificationData.serverVerificationData,
+            productId: details.productID,
+            amount: 699,
+          );
+
+          if (details.pendingCompletePurchase) {
+            await _iap.completePurchase(details);
+          }
+
+          if (mounted) {
+            Navigator.pop(context);
+            _showSuccessDialog();
+            widget.onSuccess?.call();
+          }
+        } catch (e) {
+          if (mounted) {
+            setState(() {
+              _isProcessing = false;
+              _errorMessage = e.toString();
+            });
+          }
+        }
       }
     }
   }
@@ -229,10 +381,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      // Offer price 699
-                      const Text(
-                        '₹699',
-                        style: TextStyle(
+                      // Offer price (dynamic from Play Store if loaded, else ₹699)
+                      Text(
+                        _productDetails?.price ?? '₹699',
+                        style: const TextStyle(
                           fontSize: 36,
                           fontWeight: FontWeight.w900,
                           color: Colors.white,
@@ -294,34 +446,55 @@ class _PaymentDialogState extends State<PaymentDialog> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   elevation: 2,
                 ),
-                onPressed: _isProcessing ? null : _handlePayment,
-                child: _isProcessing
-                    ? const Row(
+                onPressed: (_isProcessing || _loadingProduct) ? null : _handlePayment,
+                child: (_isProcessing || _loadingProduct)
+                    ? Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          SizedBox(
+                          const SizedBox(
                             width: 20,
                             height: 20,
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           ),
-                          SizedBox(width: 12),
-                          Text('Processing Payment...', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                          const SizedBox(width: 12),
+                          Text(
+                            _loadingProduct ? 'Loading Google Play...' : 'Processing Payment...',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                          ),
                         ],
                       )
-                    : const Row(
+                    : Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.payment_rounded, size: 20),
-                          SizedBox(width: 8),
-                          Text('Pay & Activate Pro (₹699)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5)),
+                          const Icon(Icons.payment_rounded, size: 20),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Pay via Google Play (${_productDetails?.price ?? "₹699"})',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+                          ),
                         ],
                       ),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
+            Center(
+              child: TextButton(
+                onPressed: _isProcessing ? null : _restorePurchases,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'Restore Previous Purchase',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF1565C0)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
             const Center(
               child: Text(
-                '🔒 Secured via Google Play & UPI',
+                '🔒 Secured via Google Play Billing',
                 style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
               ),
             ),

@@ -1,7 +1,7 @@
 name: eb_wireman_app
 description: EB Wireman Assistant — save and navigate to electricity consumer service locations.
 publish_to: 'none'
-version: 1.0.0+4
+version: 1.0.0+5
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -28,6 +28,7 @@ dependencies:
   # Material icons (already included via flutter, but explicit for clarity)
   cupertino_icons: ^1.0.8
   geocoding: ^5.0.1
+  in_app_purchase: ^3.3.1
 
 dev_dependencies:
   flutter_test:
